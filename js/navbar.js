@@ -35,7 +35,6 @@
     { id: 'solver',  label: 'Solver',  href: 'solver.html' },
     { id: 'trainer', label: 'Trainer', href: 'trainer.html' },
     { id: 'algs',    label: 'Algorithms', href: 'algs.html' },
-    { id: 'about',   label: 'About',   href: 'about.html' },
   ];
 
   // Deliberately self-contained mini-hyperscript (subset of js/dom.js `h`): the
