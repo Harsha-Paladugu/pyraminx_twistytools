@@ -11,6 +11,9 @@ Put your Firebase web config in [`js/config.js`](js/config.js):
 
 ```js
 window.OO_CONFIG = {
+  puzzle: 'pyraminx',   // REQUIRED: namespaces this site's Firestore paths
+                        // (puzzles/{puzzle}/... and users/{uid}/puzzles/{puzzle};
+                        // account.js has no fallback if it's missing)
   firebase: { apiKey: "…", authDomain: "…", projectId: "…", appId: "…" },
   adminEmails: ["you@example.com"],   // your Google account email
 };
