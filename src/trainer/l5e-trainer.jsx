@@ -305,6 +305,8 @@ const BAR_ROT = { DL: 0, DR: 1, DF: 2 };
 // "scramble freeSlots, keep every other edge solved" — single source = engine.
 // (States carry a harmless u:0; the trainer's keys/indices never read it.)
 const enumerateSpace = E.enumFreeSlots;
+// the 12 whole-puzzle rotations (random-orientation drilling)
+const ROTS = E.buildSyms().rots;
 
 // ---------- sets ----------
 const SETS = [
@@ -400,9 +402,24 @@ function buildPools() {
 // drawing code here. The trainer's state {e,c} plus uTwist maps directly onto
 // the engine state (engine G4 === the old FACEMAP, same e/c layout), so we only
 // have to pass u: uTwist.
-function PyraminxNet({ state, uTwist }) {
+// `orient` (optional) is the face permutation of a whole-puzzle rotation: the
+// same sticker pattern is drawn, but each home colour c is painted as the colour
+// of face orient[c]. That is what the puzzle looks like once a case that the
+// scramble landed on another face is turned back to the usual solving angle.
+// The palette is swapped only for the duration of the (synchronous) netSVG call
+// so render.js needs no colour option of its own.
+function PyraminxNet({ state, uTwist, orient }) {
   const R = typeof window !== "undefined" ? window.OORender : null;
-  const html = R ? R.netSVG({ e: state.e, c: state.c, u: uTwist || 0 }, 240, { cls: "pyrasvg", thumb: true }) : "";
+  let html = "";
+  if (R) {
+    const base = orient ? { ...R.COLORS } : null;
+    if (base) for (const f of Object.keys(orient)) R.COLORS[f] = base[orient[f]];
+    try {
+      html = R.netSVG({ e: state.e, c: state.c, u: uTwist || 0 }, 240, { cls: "pyrasvg", thumb: true });
+    } finally {
+      if (base) Object.assign(R.COLORS, base);
+    }
+  }
   return <div className="pyranet" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -621,6 +638,7 @@ export default function L5ETrainer() {
   const combinedForRef = useRef(null);   // offsets string the combined table was built for
   const committedPso = useRef("");  // custom-offset text the current scramble was generated with
   const poolsRef = useRef(null);
+  const randOrientRef = useRef(false);  // mirrors the randOrient setting for makeScramble
   const [ready, setReady] = useState(false);
 
   const [l5eBars, setL5eBars] = useState(() => new Set(["DL"]));  // L5E bar orientations to drill
@@ -650,6 +668,8 @@ export default function L5ETrainer() {
   const [caseSel, setCaseSel] = useState(() => new Set()); // DISABLED cases "setId|caseKey" (default: all enabled)
   const [caseKnown, setCaseKnown] = useState(() => new Set()); // KNOWN cases (same keying); default: all unknown
   const [scope, setScope] = useState("all");               // practice scope: "all" | "learning" | "known"
+  const [showNet, setShowNet] = useState(true);            // Algorithm mode: draw the scramble diagram?
+  const [randOrient, setRandOrient] = useState(false);     // Algorithm mode: land the case in a random puzzle orientation
   const [caseBrowser, setCaseBrowser] = useState(null);    // which set's case list is open in the picker
 
   const t0 = useRef(0);
@@ -701,6 +721,8 @@ export default function L5ETrainer() {
           }
           if (["all", "learning", "known"].includes(d.scope)) setScope(d.scope);
           if (typeof d.setupOpen === "boolean") setSetupOpen(d.setupOpen);
+          if (typeof d.showNet === "boolean") setShowNet(d.showNet);
+          if (typeof d.randOrient === "boolean") setRandOrient(d.randOrient);
           if (d.vfs && typeof d.vfs === "object") {
             const v = {};
             for (const [k, st] of Object.entries(d.vfs)) if (/^[1-7]$/.test(k)) v[k] = st;
@@ -723,18 +745,19 @@ export default function L5ETrainer() {
     return () => { cancelled = true; };
   }, []);
 
+  randOrientRef.current = randOrient;
   const saveTimer = useRef(0);
   useEffect(() => {
     if (!loadedStore.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       try {
-        window.storage.set(STORE_KEY, JSON.stringify({ caseStats, l5eBars: [...l5eBars], l4eSlots: [...l4eSlots], tl4eSlots: [...tl4eSlots], selected: [...selected], mode, vlen: [...vlenSel], goals: [...goals], caseSel: [...caseSel], caseKnown: [...caseKnown], scope, setupOpen, vfs, pso, pseudoAll })).catch(() => {});
+        window.storage.set(STORE_KEY, JSON.stringify({ caseStats, l5eBars: [...l5eBars], l4eSlots: [...l4eSlots], tl4eSlots: [...tl4eSlots], selected: [...selected], mode, vlen: [...vlenSel], goals: [...goals], caseSel: [...caseSel], caseKnown: [...caseKnown], scope, setupOpen, showNet, randOrient, vfs, pso, pseudoAll })).catch(() => {});
       } catch (e) {}
     }, 400);
-  }, [caseStats, l5eBars, l4eSlots, tl4eSlots, selected, mode, vlenSel, goals, caseSel, caseKnown, scope, setupOpen, vfs, pso, pseudoAll]);
+  }, [caseStats, l5eBars, l4eSlots, tl4eSlots, selected, mode, vlenSel, goals, caseSel, caseKnown, scope, setupOpen, showNet, randOrient, vfs, pso, pseudoAll]);
 
-  const makeScramble = useCallback((setId, caseKey, presArr, angle) => {
+  const makeScramble = useCallback((setId, caseKey, presArr, angle, plain) => {
     // present the case at the given angle (bar for L5E, open slot for L4E); both
     // are frame rotations of the canonical case. Rotate the chosen presentation
     // until its side lands on the target angle (same pattern as displayState) —
@@ -761,7 +784,22 @@ export default function L5ETrainer() {
     // if the generator could not hit the target twist, report the case actually shown
     const ck = scramble && uTwist === target ? caseKey
       : (groupOf(setId) === "TL4E" ? realCanonKeyT(physical, uTwist) : realCanonKey(physical, uTwist));
-    return { scramble, set: setId, angle: a, caseKey: ck, render: physical, uTwist };
+    // Random orientation: turn the whole puzzle by one of the 12 rotations, so
+    // the scramble (done in the normal hold) lands the same case on another
+    // face / other colours. `render` stays the case at its usual solving angle;
+    // `orient` recolours the diagram to match what the solver then sees. The
+    // rotated state's U twist is whatever the rotation carried there, so keep
+    // drawing scrambles until the U-move count matches it.
+    let orient = null;
+    if (randOrientRef.current && !plain && scramble) {  // plain: Pseudo-V builds on the unrotated scramble
+      const sym = ROTS[Math.floor(Math.random() * ROTS.length)];
+      const rot = E.applySym(sym, { e: physical.e, c: physical.c, u: uTwist });
+      for (let i = 0; i < 60; i++) {
+        const s2 = maskedScramble({ e: rot.e, c: rot.c }, distRef.current);
+        if (s2 && uTwistOf(s2) === rot.u) { scramble = s2; orient = sym.fp; break; }
+      }
+    }
+    return { scramble, set: setId, angle: a, caseKey: ck, render: physical, uTwist, orient };
   }, []);
 
   const poolOf = useCallback((id) => {
@@ -1014,7 +1052,7 @@ export default function L5ETrainer() {
     if (!offs || !offs.length || !pool || !pool.states.length) return null;
     for (let attempt = 0; attempt < 25; attempt++) {
       const pres = pool.states[Math.floor(Math.random() * pool.states.length)];
-      const base = makeScramble("l4e", pres.caseKey, pool.classes.get(pres.caseKey), "DF");
+      const base = makeScramble("l4e", pres.caseKey, pool.classes.get(pres.caseKey), "DF", true);
       if (!base || !base.scramble) continue;
       const off = offs[Math.floor(Math.random() * offs.length)];
       // pseudo: the offset is the LAST move (after the L4E alg). So the state is
@@ -1077,7 +1115,19 @@ export default function L5ETrainer() {
     else if (mode === "drill") nextDrill();
     else startRecap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, l5eBars, l4eSlots, tl4eSlots, selected, mode, vlenSel, goals, caseSel, caseKnown, scope, pseudoAll]);
+  }, [ready, l5eBars, l4eSlots, tl4eSlots, selected, mode, vlenSel, goals, caseSel, scope, pseudoAll, randOrient]);
+
+  // Known status is deliberately NOT a dependency above: marking a case known
+  // must not re-deal the scramble on screen or wipe the "that was" reveal. It
+  // only steers which case is picked NEXT (nextDrill reads caseKnown). The one
+  // exception is an empty stage (nothing in scope): a known change can bring
+  // cases back into scope, so deal one then.
+  useEffect(() => {
+    if (!ready || current) return;
+    if (mode === "drill") nextDrill();
+    else if (mode === "recap" && recap && recap.queue.length === 0) startRecap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseKnown]);
 
   const tick = useCallback(() => {
     setElapsed(performance.now() - t0.current);
@@ -1122,7 +1172,7 @@ export default function L5ETrainer() {
       if (e.repeat) return;
       const tag = e.target && e.target.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;  // don't hijack keys while typing offsets
-      if (panel) { if (e.code === "Escape") setPanel(null); return; }
+      if (panel) { if (e.code === "Escape") setPanel(null); return; }  // panel sits on top of the case picker: Esc closes it first
       if (caseBrowser) { if (e.code === "Escape") setCaseBrowser(null); return; }
       if (mode === "recog") {
         if (e.code === "Space" || e.code === "Enter" || e.code === "NumpadEnter") {
@@ -1223,7 +1273,7 @@ export default function L5ETrainer() {
     setVfs({});
     setSession([]);
     setLast(null);
-    try { window.storage.set(STORE_KEY, JSON.stringify({ caseStats: {}, l5eBars: [...l5eBars], l4eSlots: [...l4eSlots], tl4eSlots: [...tl4eSlots], selected: [...selected], mode, vlen: [...vlenSel], goals: [...goals], caseSel: [...caseSel], caseKnown: [...caseKnown], scope, setupOpen, vfs: {}, pso, pseudoAll })).catch(() => {}); } catch (e) {}
+    try { window.storage.set(STORE_KEY, JSON.stringify({ caseStats: {}, l5eBars: [...l5eBars], l4eSlots: [...l4eSlots], tl4eSlots: [...tl4eSlots], selected: [...selected], mode, vlen: [...vlenSel], goals: [...goals], caseSel: [...caseSel], caseKnown: [...caseKnown], scope, setupOpen, showNet, randOrient, vfs: {}, pso, pseudoAll })).catch(() => {}); } catch (e) {}
   };
 
   useEffect(() => { if (mode === "drill" || mode === "recap") lastAlgoMode.current = mode; }, [mode]);
@@ -1270,6 +1320,17 @@ export default function L5ETrainer() {
                   <button key={v} className={"mode" + (scope === v ? " on" : "")} onClick={() => setScope(v)}>{l}</button>
                 ))}
               </div>
+              <button className={"chip" + (showNet ? " on" : "")} style={{ "--cdot": "var(--accent)" }}
+                aria-pressed={showNet} title="show or hide the drawn scramble"
+                onClick={() => setShowNet((v) => !v)}>
+                <span className="dot" />diagram
+              </button>
+              <button className={"chip" + (randOrient ? " on" : "")} style={{ "--cdot": "var(--accent)" }}
+                aria-pressed={randOrient}
+                title="the scramble lands the case in a random puzzle orientation; the diagram shows it turned back to the solving angle, in the colours you will see"
+                onClick={() => setRandOrient((v) => !v)}>
+                <span className="dot" />random orientation
+              </button>
             </div>
 
             <div className="card setupcard">
@@ -1491,9 +1552,9 @@ export default function L5ETrainer() {
           </div>
         ) : (
           <div className="stage" onPointerDown={(e) => { e.preventDefault(); trigger(); }}>
-            <div className="stagegrid">
+            <div className={"stagegrid" + (showNet ? "" : " nonet")}>
               <div className="scramble">{current.scramble || "-"}</div>
-              <PyraminxNet state={current.render} uTwist={current.uTwist} />
+              {showNet ? <PyraminxNet state={current.render} uTwist={current.uTwist} orient={current.orient} /> : null}
             </div>
             <div className={"timer" + (phase === "running" ? " running" : "")}>{fmt(elapsed)}</div>
             {phase === "stopped" && last ? (
@@ -1503,7 +1564,10 @@ export default function L5ETrainer() {
                   <span className="dot" />{SET_BY_ID[last.set].name}
                 </span>
                 {lookupName(last.render, last.uTwist, last.caseKey) ? (
-                  <span className="casename">{lookupName(last.render, last.uTwist, last.caseKey)}</span>
+                  <button className="casename" title="view this case" onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => { e.stopPropagation(); setPanel({ kind: "live", ...last }); }}>
+                    {lookupName(last.render, last.uTwist, last.caseKey)}
+                  </button>
                 ) : null}
                 <button className="algbtn" onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); setPanel({ kind: "live", ...last }); }}>
@@ -1634,7 +1698,6 @@ export default function L5ETrainer() {
             )}
           </div>
         </div>
-        {panel && <AlgPanel panel={panel} onClose={() => setPanel(null)} />}
 
         {caseBrowser && SET_BY_ID[caseBrowser] && (() => {
           const s = SET_BY_ID[caseBrowser];
@@ -1660,18 +1723,28 @@ export default function L5ETrainer() {
                   <button className="preset" onClick={() => setAllKnownActive(s.id, true)}>mark all known</button>
                   <button className="preset" onClick={() => setAllKnownActive(s.id, false)}>mark all unknown</button>
                 </div>
-                <div className="chips">
-                  {cases.map(({ name }) => {
+                <div className="hint" style={{ textAlign: "left", margin: "0 0 8px" }}>click a case to see it and its algs.</div>
+                <div className="pickgrid">
+                  {cases.map(({ name, keys }) => {
                     const kn = caseKnownAllActive(s.id, name);
+                    const on = caseEnabled(s.id, name);
+                    const ck = keys[0];
+                    const ang = anglesActive(s.id)[0] || (isSlotGroup(s.group) ? "DF" : "DL");
                     return (
-                      <span key={name} className="markwrap">
-                        <button className={"chip" + (caseEnabled(s.id, name) ? " on" : "")}
-                          style={{ "--cdot": s.color }} onClick={() => toggleCase(s.id, name)}>
-                          <span className="dot" />{name}{kn ? " ✓" : ""}
+                      <div key={name} className={"pickcard" + (on ? "" : " off")}>
+                        <button className="pickview" title="view case and algs"
+                          onClick={() => setPanel({ kind: "class", caseKey: ck, set: s.id })}>
+                          <PyraminxNet state={displayState(ck, s.id, ang)} uTwist={+ck.split("|")[1]} />
+                          <span className="pickname">{name}</span>
                         </button>
-                        <button className={"markbtn ok" + (kn ? " sel" : "")} title="mark known"
-                          onClick={() => toggleKnownActive(s.id, name)}>K</button>
-                      </span>
+                        <div className="pickbtns">
+                          <button className={"markbtn on" + (on ? " sel" : "")} aria-pressed={on}
+                            title={on ? "included in practice (click to turn off)" : "excluded from practice (click to turn on)"}
+                            onClick={() => toggleCase(s.id, name)}>{on ? "on" : "off"}</button>
+                          <button className={"markbtn ok" + (kn ? " sel" : "")} aria-pressed={kn} title="mark known"
+                            onClick={() => toggleKnownActive(s.id, name)}>{kn ? "known ✓" : "known"}</button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -1683,6 +1756,8 @@ export default function L5ETrainer() {
             </div>
           );
         })()}
+        {/* after the case picker so it stacks on top when opened from it */}
+        {panel && <AlgPanel panel={panel} onClose={() => setPanel(null)} />}
       </div>
     </div>
   );

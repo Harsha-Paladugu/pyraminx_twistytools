@@ -84,6 +84,8 @@
   padding: 24px 26px 22px; cursor: pointer; user-select: none; }
 .stagegrid { display: grid; grid-template-columns: 1fr; gap: 10px; align-items: center; }
 @media (min-width: 640px) { .stagegrid { grid-template-columns: 1fr 300px; } }
+.stagegrid.nonet { grid-template-columns: 1fr; } /* diagram hidden: scramble takes the full width */
+.stagegrid.nonet .scramble { text-align: center; }
 .scramble { font-family: var(--monof); font-size: clamp(19px, 3vw, 27px);
   letter-spacing: .13em; line-height: 1.6; color: var(--txt); text-align: left; }
 .pyranet { width: 100%; max-width: 300px; justify-self: center; } /* match the puzzle size on the OO/solver tabs */
@@ -133,6 +135,21 @@ td .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; ma
 .casesub { font-size: 10.5px; color: var(--dimc); }
 .casesub.acc { color: var(--mut); }
 .casename { color: var(--txt); font-weight: 500; }
+button.casename { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px; }
+button.casename:hover { text-decoration-style: solid; }
+/* case picker: one card per named case (thumbnail + name open the case view) */
+.pickgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.pickcard { background: var(--ink2); border: 1px solid var(--line); border-radius: 11px; padding: 8px 6px 7px;
+  display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+.pickcard.off { opacity: .5; }
+.pickview { background: none; border: 0; padding: 0; color: var(--txt); font: inherit; font-size: 12px; font-weight: 500;
+  cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+.pickview:hover .pickname { text-decoration: underline; }
+.pickview .pyranet { max-width: 74px; }
+.pickbtns { display: flex; gap: 4px; }
+.pickbtns .markbtn { padding: 3px 9px; font-size: 11px; }
+.markbtn.on.sel { border-color: var(--yellow); color: var(--actink); background: var(--yellow); }
 .acctag { color: var(--dimc); font-size: 11px; margin-left: 6px; }
 .mono { font-family: var(--monof); }
 .times { display: flex; flex-wrap: wrap; gap: 6px; }
