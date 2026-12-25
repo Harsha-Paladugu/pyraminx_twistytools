@@ -321,6 +321,10 @@ const SETS = [
 ];
 const SET_BY_ID = Object.fromEntries(SETS.map((s) => [s.id, s]));
 const L5E_IDS = SETS.filter((s) => s.group === "L5E").map((s) => s.id);
+// Display order: L4E is what nearly everyone drills, so it leads and is the
+// default; L5E and TL4E sit collapsed below it until expanded.
+const GROUP_ORDER = ["L4E", "L5E", "TL4E"];
+const SETS_SHOWN = GROUP_ORDER.flatMap((g) => SETS.filter((s) => s.group === g));
 const ALL_IDS = SETS.map((s) => s.id);
 const groupOf = (setId) => (SET_BY_ID[setId] ? SET_BY_ID[setId].group : "L5E");
 // slot-family groups present cases by which bottom slot is OPEN (vs L5E's bar)
@@ -644,7 +648,7 @@ export default function L5ETrainer() {
   const [l5eBars, setL5eBars] = useState(() => new Set(["DL"]));  // L5E bar orientations to drill
   const [l4eSlots, setL4eSlots] = useState(() => new Set(["DF"])); // L4E open-slot angles to drill
   const [tl4eSlots, setTl4eSlots] = useState(() => new Set(["DF"])); // TL4E open-slot angles to drill
-  const [selected, setSelected] = useState(() => new Set(L5E_IDS));
+  const [selected, setSelected] = useState(() => new Set(["l4e"]));
   const [mode, setMode] = useState("drill");
   const [vlenSel, setVlenSel] = useState(() => new Set([3, 4, 5, 6])); // target solution lengths (Solution Trainer)
   const [goals, setGoals] = useState(() => new Set(["v", "pv", "tl4e"])); // which goal types the Solution union includes
@@ -1349,8 +1353,8 @@ export default function L5ETrainer() {
               })()}
               {setupOpen && (
                 <div className="setupbody">
-                  {["L5E", "L4E", "TL4E"].map((grp) => (
-                    <details key={grp} className="setgrp" open>
+                  {GROUP_ORDER.map((grp) => (
+                    <details key={grp} className="setgrp" open={grp === "L4E"}>
                       <summary>
                         <span className="grouplabel">{grp}</span>
                         <span className="ct">{SETS.filter((s) => s.group === grp && selected.has(s.id)).length} on</span>
@@ -1379,6 +1383,7 @@ export default function L5ETrainer() {
                     </details>
                   ))}
                   <div className="presets">
+                    <button className="preset" onClick={() => setSelected(new Set(["l4e"]))}>L4E only</button>
                     <button className="preset" onClick={() => setSelected(new Set(L5E_IDS))}>all L5E</button>
                     <button className="preset" onClick={() => setSelected(new Set(ALL_IDS))}>everything</button>
                     <button className="preset" onClick={() => setSelected(new Set())}>none</button>
@@ -1386,7 +1391,7 @@ export default function L5ETrainer() {
                   {ready && selected.size > 0 && (
                     <div className="chips">
                       <span className="grouplabel">cases</span>
-                      {SETS.filter((s) => selected.has(s.id)).map((s) => (
+                      {SETS_SHOWN.filter((s) => selected.has(s.id)).map((s) => (
                         <button key={s.id} className="chip" style={{ "--cdot": s.color }} onClick={() => setCaseBrowser(s.id)}>
                           <span className="dot" />{s.name}
                           <span className="ct">{enabledCount(s.id)}/{casesOf(s.id).length}</span>
